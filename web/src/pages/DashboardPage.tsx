@@ -1,22 +1,121 @@
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { ChartCard } from '../components/ChartCard'
+import { FilterBar } from '../components/FilterBar'
+import { InsightsBanner } from '../components/InsightsBanner'
+import { KpiCard } from '../components/KpiCard'
 import { useDataset } from '../context/DatasetContext'
+import {
+  EMPTY_FILTER_STATE,
+  filterRows,
+  isFilterActive,
+  recomputeKpis,
+  type FilterState,
+} from '../lib/analytics'
+import { fetchSampleData } from '../lib/api'
+import type { WidgetSpec } from '../types'
 
 export function DashboardPage() {
-  const { processData } = useDataset()
+  const {
+    processData,
+    widgets,
+    loading,
+    setLoading,
+    setError,
+    applyProcessResponse,
+    resetWidgets,
+  } = useDataset()
+  const [filterState, setFilterState] = useState<FilterState>(EMPTY_FILTER_STATE)
+  const [editorNote, setEditorNote] = useState<string | null>(null)
+  const [actionNote, setActionNote] = useState<string | null>(null)
+
+  const filteredRows = useMemo(() => {
+    if (!processData) return []
+    if (!isFilterActive(filterState)) return processData.rows
+    return filterRows(processData.rows, filterState, processData.summary.columns)
+  }, [processData, filterState])
+
+  const kpis = useMemo(() => {
+    if (!processData) return []
+    return recomputeKpis(processData.kpis, filteredRows, processData.rows, processData.summary)
+  }, [processData, filteredRows])
+
+  async function handleSample() {
+    setLoading(true)
+    setError(null)
+    try {
+      const result = await fetchSampleData()
+      applyProcessResponse(result)
+      setFilterState(EMPTY_FILTER_STATE)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not load sample data.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function handleAddWidget() {
+    setActionNote('Add Widget will open the editor in Phase 4.')
+  }
+
+  function handleEditWidget(widget: WidgetSpec) {
+    setEditorNote(`Editing “${widget.title}” will be available in Phase 4.`)
+  }
+
+  function handleReset() {
+    setFilterState(EMPTY_FILTER_STATE)
+    resetWidgets()
+    setEditorNote(null)
+    setActionNote(null)
+  }
+
+  function handleExportCsv() {
+    if (!processData) return
+    const columns = processData.summary.columns.map((column) => column.name)
+    const lines = [
+      columns.join(','),
+      ...filteredRows.map((row) =>
+        columns
+          .map((column) => csvEscape(row[column]))
+          .join(','),
+      ),
+    ]
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = processData.fileName.replace(/\.[^.]+$/, '') + '_cleaned.csv'
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  function handlePrint() {
+    window.print()
+  }
 
   if (!processData) {
     return (
       <section className="rounded-xl border border-slate-200 bg-white p-8 text-center">
         <h1 className="text-2xl font-semibold text-slate-900">Dashboard</h1>
         <p className="mt-2 text-slate-600">
-          No processed dataset yet. Upload a file or try the sample sales data first.
+          Upload a spreadsheet or try the sample sales data to build an interactive dashboard.
         </p>
-        <Link
-          to="/"
-          className="mt-5 inline-flex rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-        >
-          Back to Upload
-        </Link>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+          <Link
+            to="/"
+            className="inline-flex rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+          >
+            Upload a File
+          </Link>
+          <button
+            type="button"
+            onClick={() => void handleSample()}
+            disabled={loading}
+            className="inline-flex rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          >
+            Try Sample Sales Data
+          </button>
+        </div>
       </section>
     )
   }
@@ -24,32 +123,100 @@ export function DashboardPage() {
   const { summary } = processData
 
   return (
-    <section className="space-y-4">
-      <div className="rounded-xl border border-slate-200 bg-white p-6">
-        <p className="text-sm font-medium text-indigo-600">Phase 3 placeholder</p>
-        <h1 className="mt-1 text-2xl font-semibold text-slate-900">{processData.fileName}</h1>
-        <p className="mt-2 text-slate-600">
-          Cleaned {summary.cleanedRows} of {summary.rawRows} rows. Quality score{' '}
-          {summary.rawQualityScore} → {summary.cleanedQualityScore}.
+    <div className="space-y-5">
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
+              {processData.fileName}
+            </span>
+            <Link to="/" className="text-sm font-medium text-indigo-600 hover:underline">
+              Switch File
+            </Link>
+            <Link
+              to="/data"
+              className="rounded-full border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Quality {summary.rawQualityScore} → {summary.cleanedQualityScore}
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleAddWidget}
+              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Add Widget
+            </button>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Export Clean CSV
+            </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+            >
+              Print / Save PDF
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {actionNote || editorNote ? (
+        <p className="rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm text-indigo-800">
+          {editorNote ?? actionNote}
         </p>
-        <dl className="mt-4 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <dt className="text-xs text-slate-500">KPIs</dt>
-            <dd className="text-lg font-semibold">{processData.kpis.length}</dd>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <dt className="text-xs text-slate-500">Widgets</dt>
-            <dd className="text-lg font-semibold">{processData.widgets.length}</dd>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <dt className="text-xs text-slate-500">Insights</dt>
-            <dd className="text-lg font-semibold">{processData.insights.length}</dd>
-          </div>
-        </dl>
-        <Link to="/" className="mt-5 inline-flex text-sm font-medium text-indigo-600 hover:underline">
-          Back to Upload
-        </Link>
-      </div>
-    </section>
+      ) : null}
+
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {kpis.map((kpi) => (
+          <KpiCard key={kpi.id} kpi={kpi} />
+        ))}
+      </section>
+
+      <InsightsBanner insights={processData.insights} />
+
+      <FilterBar
+        columns={summary.columns}
+        filterState={filterState}
+        onChange={setFilterState}
+      />
+
+      <p className="text-sm text-slate-600">
+        Showing {filteredRows.length.toLocaleString()} of {processData.rows.length.toLocaleString()}{' '}
+        cleaned rows
+      </p>
+
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {widgets.map((widget) => (
+          <ChartCard
+            key={widget.id}
+            widget={widget}
+            rows={filteredRows}
+            columns={summary.columns}
+            crossFilter={filterState.crossFilter}
+            onCrossFilter={(crossFilter) => setFilterState((prev) => ({ ...prev, crossFilter }))}
+            onEdit={handleEditWidget}
+          />
+        ))}
+      </section>
+    </div>
   )
+}
+
+function csvEscape(value: unknown): string {
+  const text = value === null || value === undefined ? '' : String(value)
+  if (/[",\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`
+  return text
 }
