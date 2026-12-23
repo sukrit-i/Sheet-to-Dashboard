@@ -12,7 +12,7 @@ export function Navbar() {
   const { waking } = useDataset()
 
   return (
-    <header className="border-b border-slate-200 bg-white">
+    <header className="no-print border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
         <NavLink to="/" className="flex items-center gap-2 text-slate-900">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">

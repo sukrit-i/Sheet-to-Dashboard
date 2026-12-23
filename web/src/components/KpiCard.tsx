@@ -10,7 +10,7 @@ export function KpiCard({ kpi }: KpiCardProps) {
   const deltaPositive = typeof delta === 'number' && delta >= 0
 
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-4">
+    <article className="print-card rounded-xl border border-slate-200 bg-white p-4">
       <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{kpi.label}</p>
       <div className="mt-2 flex items-end justify-between gap-2">
         <p className="text-2xl font-semibold text-slate-900">{formatMetric(kpi.value, kpi.format)}</p>

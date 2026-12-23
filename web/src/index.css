@@ -19,3 +19,33 @@ h2,
 h3 {
   letter-spacing: -0.02em;
 }
+
+@media print {
+  body,
+  #root {
+    background: #ffffff !important;
+  }
+
+  .no-print,
+  nav,
+  button,
+  [role='dialog'] {
+    display: none !important;
+  }
+
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  .print-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+  }
+
+  .recharts-wrapper,
+  .recharts-surface {
+    max-width: 100% !important;
+  }
+}

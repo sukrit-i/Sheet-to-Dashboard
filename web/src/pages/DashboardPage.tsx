@@ -1,12 +1,15 @@
+import { LoaderCircle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChartCard } from '../components/ChartCard'
 import { FilterBar } from '../components/FilterBar'
 import { InsightsBanner } from '../components/InsightsBanner'
 import { KpiCard } from '../components/KpiCard'
+import { WidgetEditorDrawer } from '../components/WidgetEditorDrawer'
 import { useDataset } from '../context/DatasetContext'
 import {
   EMPTY_FILTER_STATE,
+  exportFilteredCsv,
   filterRows,
   isFilterActive,
   recomputeKpis,
@@ -19,15 +22,21 @@ export function DashboardPage() {
   const {
     processData,
     widgets,
+    hiddenWidgetIds,
     loading,
     setLoading,
     setError,
     applyProcessResponse,
+    hideWidget,
+    showWidget,
+    moveWidget,
+    saveWidget,
+    deleteWidget,
     resetWidgets,
   } = useDataset()
   const [filterState, setFilterState] = useState<FilterState>(EMPTY_FILTER_STATE)
-  const [editorNote, setEditorNote] = useState<string | null>(null)
-  const [actionNote, setActionNote] = useState<string | null>(null)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingWidget, setEditingWidget] = useState<WidgetSpec | null>(null)
 
   const filteredRows = useMemo(() => {
     if (!processData) return []
@@ -39,6 +48,9 @@ export function DashboardPage() {
     if (!processData) return []
     return recomputeKpis(processData.kpis, filteredRows, processData.rows, processData.summary)
   }, [processData, filteredRows])
+
+  const visibleWidgets = widgets.filter((widget) => !hiddenWidgetIds.includes(widget.id))
+  const hiddenWidgets = widgets.filter((widget) => hiddenWidgetIds.includes(widget.id))
 
   async function handleSample() {
     setLoading(true)
@@ -54,39 +66,47 @@ export function DashboardPage() {
     }
   }
 
-  function handleAddWidget() {
-    setActionNote('Add Widget will open the editor in Phase 4.')
+  function openCreateDrawer() {
+    setEditingWidget(null)
+    setEditorOpen(true)
   }
 
-  function handleEditWidget(widget: WidgetSpec) {
-    setEditorNote(`Editing “${widget.title}” will be available in Phase 4.`)
+  function openEditDrawer(widget: WidgetSpec) {
+    setEditingWidget(widget)
+    setEditorOpen(true)
+  }
+
+  function closeDrawer() {
+    setEditorOpen(false)
+    setEditingWidget(null)
+  }
+
+  function handleSaveWidget(widget: WidgetSpec) {
+    saveWidget(widget)
+    closeDrawer()
+  }
+
+  function handleHideFromDrawer(id: string) {
+    hideWidget(id)
+    closeDrawer()
+  }
+
+  function handleDeleteFromDrawer(id: string) {
+    deleteWidget(id)
+    closeDrawer()
   }
 
   function handleReset() {
     setFilterState(EMPTY_FILTER_STATE)
     resetWidgets()
-    setEditorNote(null)
-    setActionNote(null)
+    closeDrawer()
   }
 
   function handleExportCsv() {
     if (!processData) return
     const columns = processData.summary.columns.map((column) => column.name)
-    const lines = [
-      columns.join(','),
-      ...filteredRows.map((row) =>
-        columns
-          .map((column) => csvEscape(row[column]))
-          .join(','),
-      ),
-    ]
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = processData.fileName.replace(/\.[^.]+$/, '') + '_cleaned.csv'
-    link.click()
-    URL.revokeObjectURL(url)
+    const baseName = processData.fileName.replace(/\.[^.]+$/, '')
+    exportFilteredCsv(filteredRows, columns, `${baseName}_cleaned.csv`)
   }
 
   function handlePrint() {
@@ -111,8 +131,9 @@ export function DashboardPage() {
             type="button"
             onClick={() => void handleSample()}
             disabled={loading}
-            className="inline-flex rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
           >
+            {loading ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
             Try Sample Sales Data
           </button>
         </div>
@@ -130,7 +151,7 @@ export function DashboardPage() {
             <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
               {processData.fileName}
             </span>
-            <Link to="/" className="text-sm font-medium text-indigo-600 hover:underline">
+            <Link to="/" className="no-print text-sm font-medium text-indigo-600 hover:underline">
               Switch File
             </Link>
             <Link
@@ -140,44 +161,38 @@ export function DashboardPage() {
               Quality {summary.rawQualityScore} → {summary.cleanedQualityScore}
             </Link>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="no-print flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={handleAddWidget}
-              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              onClick={openCreateDrawer}
+              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             >
               Add Widget
             </button>
             <button
               type="button"
               onClick={handleReset}
-              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             >
               Reset
             </button>
             <button
               type="button"
               onClick={handleExportCsv}
-              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             >
               Export Clean CSV
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             >
               Print / Save PDF
             </button>
           </div>
         </div>
       </section>
-
-      {actionNote || editorNote ? (
-        <p className="rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm text-indigo-800">
-          {editorNote ?? actionNote}
-        </p>
-      ) : null}
 
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {kpis.map((kpi) => (
@@ -187,19 +202,39 @@ export function DashboardPage() {
 
       <InsightsBanner insights={processData.insights} />
 
-      <FilterBar
-        columns={summary.columns}
-        filterState={filterState}
-        onChange={setFilterState}
-      />
+      <div className="no-print">
+        <FilterBar
+          columns={summary.columns}
+          filterState={filterState}
+          onChange={setFilterState}
+        />
+      </div>
 
       <p className="text-sm text-slate-600">
         Showing {filteredRows.length.toLocaleString()} of {processData.rows.length.toLocaleString()}{' '}
         cleaned rows
       </p>
 
+      {hiddenWidgets.length > 0 ? (
+        <div className="no-print flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <span className="text-sm font-medium text-slate-700">
+            Hidden Widgets ({hiddenWidgets.length})
+          </span>
+          {hiddenWidgets.map((widget) => (
+            <button
+              key={widget.id}
+              type="button"
+              onClick={() => showWidget(widget.id)}
+              className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+            >
+              Show {widget.title}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {widgets.map((widget) => (
+        {visibleWidgets.map((widget, index) => (
           <ChartCard
             key={widget.id}
             widget={widget}
@@ -207,16 +242,24 @@ export function DashboardPage() {
             columns={summary.columns}
             crossFilter={filterState.crossFilter}
             onCrossFilter={(crossFilter) => setFilterState((prev) => ({ ...prev, crossFilter }))}
-            onEdit={handleEditWidget}
+            onEdit={openEditDrawer}
+            onHide={hideWidget}
+            onMove={moveWidget}
+            canMoveUp={index > 0}
+            canMoveDown={index < visibleWidgets.length - 1}
           />
         ))}
       </section>
+
+      <WidgetEditorDrawer
+        open={editorOpen}
+        widget={editingWidget}
+        columns={summary.columns}
+        onClose={closeDrawer}
+        onSave={handleSaveWidget}
+        onHide={handleHideFromDrawer}
+        onDelete={handleDeleteFromDrawer}
+      />
     </div>
   )
-}
-
-function csvEscape(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value)
-  if (/[",\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`
-  return text
 }

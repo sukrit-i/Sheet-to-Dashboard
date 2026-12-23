@@ -1,4 +1,4 @@
-import { Pencil } from 'lucide-react'
+import { ChevronDown, ChevronUp, EyeOff, Pencil } from 'lucide-react'
 import {
   Area,
   AreaChart,
@@ -29,6 +29,10 @@ interface ChartCardProps {
   crossFilter: FilterState['crossFilter']
   onCrossFilter: (next: FilterState['crossFilter']) => void
   onEdit: (widget: WidgetSpec) => void
+  onHide: (id: string) => void
+  onMove: (id: string, direction: -1 | 1) => void
+  canMoveUp: boolean
+  canMoveDown: boolean
 }
 
 export function ChartCard({
@@ -38,6 +42,10 @@ export function ChartCard({
   crossFilter,
   onCrossFilter,
   onEdit,
+  onHide,
+  onMove,
+  canMoveUp,
+  canMoveDown,
 }: ChartCardProps) {
   const data = aggregateWidgetData(rows, widget)
   const yFormat = formatForColumn(widget.yKey, columns)
@@ -63,20 +71,48 @@ export function ChartCard({
   }
 
   return (
-    <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+    <article className="print-card min-w-0 rounded-xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">{widget.title}</h3>
           <p className="text-xs text-slate-500">{subtitle}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => onEdit(widget)}
-          className="rounded-md p-1.5 text-slate-400 hover:bg-slate-50 hover:text-indigo-600"
-          aria-label={`Edit ${widget.title}`}
-        >
-          <Pencil className="h-4 w-4" />
-        </button>
+        <div className="no-print flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => onMove(widget.id, -1)}
+            disabled={!canMoveUp}
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-50 hover:text-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600 disabled:opacity-30"
+            aria-label={`Move ${widget.title} up`}
+          >
+            <ChevronUp className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onMove(widget.id, 1)}
+            disabled={!canMoveDown}
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-50 hover:text-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600 disabled:opacity-30"
+            aria-label={`Move ${widget.title} down`}
+          >
+            <ChevronDown className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onHide(widget.id)}
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-50 hover:text-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            aria-label={`Hide ${widget.title}`}
+          >
+            <EyeOff className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onEdit(widget)}
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-50 hover:text-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            aria-label={`Edit ${widget.title}`}
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <div className="min-w-0">

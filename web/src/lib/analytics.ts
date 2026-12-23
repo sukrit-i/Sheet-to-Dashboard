@@ -381,3 +381,21 @@ function halfPeriodDelta(
   if (first === 0) return null
   return Math.round(((second - first) / first) * 10000) / 100
 }
+
+export function exportFilteredCsv(rows: Row[], columnOrder: string[], fileName: string): void {
+  const header = columnOrder.map(csvEscape).join(',')
+  const body = rows.map((row) => columnOrder.map((column) => csvEscape(row[column])).join(','))
+  const blob = new Blob([[header, ...body].join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName.endsWith('.csv') ? fileName : `${fileName}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function csvEscape(value: unknown): string {
+  const text = value === null || value === undefined ? '' : String(value)
+  if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`
+  return text
+}
