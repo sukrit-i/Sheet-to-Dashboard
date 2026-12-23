@@ -6,46 +6,32 @@ Nothing in `backend/` or `web/` is required to change to import this workflow.
 
 ## Architecture
 
+```mermaid
+flowchart TB
+  WH["Webhook<br/>POST /webhook/sheet-qa-check<br/>$binary.file"] --> HTTP["HTTP Request<br/>POST /api/process<br/>90s timeout"]
+  HTTP -->|"success JSON"| Eval["Evaluate QA & Format Alert"]
+  HTTP -->|"415 / 422 / 5xx / timeout"| Err["Format Pipeline Error"]
+  Err --> RespErr["Respond: ERROR"]
+  Eval --> Decision{"Needs QA Alert?<br/>cleanedScore &lt; 85<br/>OR outlierCount &gt; 0"}
+  Decision -->|"True"| Slack["Slack / Email placeholder<br/>disabled"]
+  Slack --> RespAlert["Respond: ALERT"]
+  Decision -->|"False"| RespPass["Respond: PASS"]
+
+  classDef trigger fill:#e0f2fe,stroke:#0369a1,color:#0f172a
+  classDef process fill:#dcfce7,stroke:#15803d,color:#0f172a
+  classDef decision fill:#ede9fe,stroke:#6d28d9,color:#0f172a
+  classDef alert fill:#fef3c7,stroke:#b45309,color:#0f172a
+  classDef pass fill:#d1fae5,stroke:#047857,color:#0f172a
+  classDef error fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+  class WH trigger
+  class HTTP,Eval process
+  class Decision decision
+  class Slack,RespAlert alert
+  class RespPass pass
+  class Err,RespErr error
 ```
-  CSV / XLSX / PDF
-        |
-        v
- +------------------+     multipart field "file"
- | n8n Webhook      | -----------------------------+
- | POST sheet-qa-   |                              |
- | check            |                              v
- +------------------+                    +----------------------+
-                                         | FastAPI              |
-  optional later:                        | POST /api/process    |
-  Google Drive Trigger                   | pandas / openpyxl /  |
-  -> Google Drive Download               | pdfplumber           |
-                                         | quality scores +     |
-                                         | 1.5 × IQR insights   |
-                                         +----------+-----------+
-                                                    |
-                         success JSON               |  415 / 422 / 5xx / timeout
-                                                    v
-                                         +----------------------+
-                                         | Evaluate QA          |
-                                         | cleanedQualityScore  |
-                                         | + IQR insight flags  |
-                                         +----------+-----------+
-                                                    |
-                                      +-------------+--------------+
-                                      |                            |
-                                      v                            v
-                               Needs QA Alert?               Format Pipeline Error
-                               cleanedScore < 85             FastAPI { detail }
-                               OR outlierCount > 0                    |
-                                      |                               v
-                         +------------+------------+           Respond ERROR
-                         |                         |           422 or 502
-                         v                         v
-                  Slack/Email (off)          Respond PASS
-                         |
-                         v
-                  Respond ALERT
-```
+
+n8n owns the trigger, HTTP call, branch, and optional alert. FastAPI owns parsing, validation, cleaning, and `1.5 × IQR` outlier math with pandas, openpyxl, and pdfplumber.
 
 Alert rule used by the Code and IF nodes:
 
