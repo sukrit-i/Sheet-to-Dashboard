@@ -1,0 +1,323 @@
+{
+  "name": "Sheet QA Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Backend URL\nDocker Desktop n8n: `http://host.docker.internal:8000/api/process` (current HTTP Request URL).\n`npx n8n` on the host: change the URL to `http://127.0.0.1:8000/api/process`.\nDeployed Render: `https://<your-render-url>/api/process` and keep the 90s timeout for free-tier cold starts.",
+        "height": 280,
+        "width": 420,
+        "color": 5
+      },
+      "id": "sticky-backend-url",
+      "name": "Note: Backend URL",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Google Drive swap\nReplace the Webhook with **Google Drive Trigger (File Created)** then **Google Drive (Download File)**.\nThe Download node writes binary to `data`, so change the HTTP Request `inputDataFieldName` from `file` to `data`.\nKeep multipart field `name` as `file` because FastAPI expects that form key.",
+        "height": 280,
+        "width": 420,
+        "color": 4
+      },
+      "id": "sticky-google-drive",
+      "name": "Note: Google Drive swap",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Optional Slack / Email\n`Slack (Optional)` is disabled and has no credentials, so this workflow imports and runs locally with zero accounts.\nTo notify: open the node, add Slack or Email credentials in the n8n UI, enable the node, and keep `{{ $json.formattedMessage }}` as the body.\nStrip credentials before re-exporting the JSON.",
+        "height": 260,
+        "width": 420,
+        "color": 6
+      },
+      "id": "sticky-optional-alert",
+      "name": "Note: Optional Slack/Email",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        980,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sheet-qa-check",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryPropertyName": ""
+        }
+      },
+      "id": "webhook-sheet-qa-check",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "sheet-qa-check"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/api/process",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "file"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "http-process-sheet",
+      "name": "POST /api/process",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst payload = (item && item.json) ? item.json : {};\nconst summary = (payload.summary && typeof payload.summary === 'object') ? payload.summary : {};\nconst insights = Array.isArray(payload.insights) ? payload.insights : [];\nconst cleaningLog = Array.isArray(payload.cleaningLog) ? payload.cleaningLog : [];\n\nconst fileName = payload.fileName || 'unknown';\nconst rawRows = Number(summary.rawRows ?? 0);\nconst cleanedRows = Number(summary.cleanedRows ?? 0);\nconst rawScore = Number(summary.rawQualityScore ?? 0);\nconst cleanedScore = Number(summary.cleanedQualityScore ?? 0);\nconst qualityDelta = cleanedScore - rawScore;\nconst cleaningActionsCount = cleaningLog.length;\n\n// Match insights.py: flagged outliers use \"sit outside 1.5 × IQR\" and\n// \"flagged for review and were not removed\". The no-outlier sentence also\n// mentions \"1.5 × IQR\" but starts with \"No \" and says \"no outliers were flagged\".\nconst outlierInsights = insights\n  .map((text) => String(text ?? ''))\n  .filter((text) =>\n    text.includes('1.5 × IQR') &&\n    text.includes('flagged for review and were not removed') &&\n    !text.startsWith('No ')\n  );\n\nlet outlierCount = 0;\nfor (const text of outlierInsights) {\n  const match = text.match(/^(\\d+)\\s+high\\/low/);\n  if (match) {\n    outlierCount += Number(match[1]);\n  }\n}\n\nconst alertReasons = [];\nif (cleanedScore < 85) {\n  alertReasons.push(`Cleaned quality score ${cleanedScore} is below 85.`);\n}\nif (outlierCount > 0) {\n  alertReasons.push(`${outlierCount} value(s) sit outside 1.5 × IQR and were flagged, not removed.`);\n}\nif (!payload.summary) {\n  alertReasons.push('Process response was missing summary fields.');\n}\n\nconst hasAlert = cleanedScore < 85 || outlierCount > 0;\nconst statusLabel = hasAlert ? 'ALERT' : 'PASS';\nconst reasonBlock = alertReasons.length\n  ? alertReasons.map((reason) => `- ${reason}`).join('\\n')\n  : '- None';\nconst outlierBlock = outlierInsights.length\n  ? outlierInsights.map((text) => `- ${text}`).join('\\n')\n  : '- None';\n\nconst formattedMessage = [\n  `Sheet QA ${statusLabel}`,\n  `File: ${fileName}`,\n  `Rows: ${rawRows} raw -> ${cleanedRows} cleaned`,\n  `Quality: ${rawScore} -> ${cleanedScore} (${qualityDelta >= 0 ? '+' : ''}${qualityDelta})`,\n  `Cleaning actions: ${cleaningActionsCount}`,\n  `IQR outliers: ${outlierCount}`,\n  'Reasons:',\n  reasonBlock,\n  'Outlier insights:',\n  outlierBlock,\n].join('\\n');\n\nreturn [{\n  json: {\n    fileName,\n    rawRows,\n    cleanedRows,\n    rawScore,\n    cleanedScore,\n    qualityDelta,\n    cleaningActionsCount,\n    outlierInsights,\n    outlierCount,\n    alertReasons,\n    hasAlert,\n    formattedMessage,\n  },\n}];"
+      },
+      "id": "code-evaluate-qa",
+      "name": "Evaluate QA & Format Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-alert-equals-true",
+              "leftValue": "={{ $json.hasAlert }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "if-needs-qa-alert",
+      "name": "Needs QA Alert?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        820,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "",
+          "mode": "name"
+        },
+        "text": "={{ $json.formattedMessage }}",
+        "otherOptions": {}
+      },
+      "id": "slack-optional",
+      "name": "Slack (Optional)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -200
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'ALERT', fileName: $json.fileName, rawScore: $json.rawScore, cleanedScore: $json.cleanedScore, qualityDelta: $json.qualityDelta, outlierCount: $json.outlierCount, alertReasons: $json.alertReasons, formattedMessage: $json.formattedMessage } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-alert",
+      "name": "Respond ALERT",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'PASS', fileName: $json.fileName, rawScore: $json.rawScore, cleanedScore: $json.cleanedScore, qualityDelta: $json.qualityDelta, outlierCount: 0, formattedMessage: $json.formattedMessage } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-pass",
+      "name": "Respond PASS",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst payload = (item && item.json) ? item.json : {};\nconst errorObj = (payload.error && typeof payload.error === 'object') ? payload.error : {};\nconst errorText = (typeof payload.error === 'string') ? payload.error : '';\nconst details = (payload.details && typeof payload.details === 'object') ? payload.details : {};\n\nfunction asObject(value) {\n  if (!value) return null;\n  if (typeof value === 'object') return value;\n  if (typeof value === 'string') {\n    const trimmed = value.trim();\n    const jsonStart = trimmed.indexOf('{');\n    const candidate = jsonStart >= 0 ? trimmed.slice(jsonStart) : trimmed;\n    try { return JSON.parse(candidate); } catch (err) { return null; }\n  }\n  return null;\n}\n\nfunction firstNumber(...values) {\n  for (const value of values) {\n    const number = Number(value);\n    if (Number.isFinite(number) && number > 0) return number;\n  }\n  return 0;\n}\n\nconst message = String(\n  payload.message ||\n  errorObj.message ||\n  details.message ||\n  payload.description ||\n  errorText ||\n  ''\n);\n\nconst parsedBody =\n  asObject(details.body) ||\n  asObject(payload.body) ||\n  asObject(errorObj.body) ||\n  asObject(message) ||\n  {};\n\nconst statusFromMessage = (() => {\n  const match = message.match(/\\b([1-5][0-9]{2})\\b/);\n  return match ? Number(match[1]) : 0;\n})();\n\nconst httpStatus = firstNumber(\n  payload.statusCode,\n  payload.httpCode,\n  payload.status,\n  details.httpCode,\n  details.statusCode,\n  errorObj.httpCode,\n  errorObj.statusCode,\n  errorObj.status,\n  statusFromMessage\n);\n\nlet detail = payload.detail || parsedBody.detail || details.description || errorObj.description || message;\nif (Array.isArray(detail)) {\n  detail = detail.map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry))).join('; ');\n}\ndetail = String(detail || 'The sheet pipeline request failed.');\n\nlet hint = 'Confirm the FastAPI backend is running and reachable from n8n.';\nif (httpStatus === 415) {\n  hint = 'Unsupported file type. Upload .csv, .xlsx, or a digital .pdf. Legacy .xls and scanned PDFs are rejected.';\n} else if (httpStatus === 422) {\n  hint = 'The file could not be parsed. Check for a scanned PDF, empty sheet, or malformed CSV/XLSX.';\n} else if (httpStatus === 413) {\n  hint = 'The upload exceeded the backend size or row limit.';\n} else if (httpStatus === 0 || /timeout|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|socket/i.test(message + ' ' + detail)) {\n  hint = 'The backend did not respond in time. Start FastAPI on port 8000, use the correct host URL, and keep the 90s timeout for Render cold starts.';\n} else if (httpStatus >= 500) {\n  hint = 'The backend returned a server error. Check FastAPI logs and retry after the service is healthy.';\n}\n\nconst responseCode = (!httpStatus || httpStatus >= 500) ? 502 : 422;\nconst formattedMessage = [\n  'Sheet QA ERROR',\n  `HTTP status: ${httpStatus || 'unavailable'}`,\n  `Detail: ${detail}`,\n  `Hint: ${hint}`,\n].join('\\n');\n\nreturn [{\n  json: {\n    status: 'ERROR',\n    httpStatus: httpStatus || null,\n    responseCode,\n    detail,\n    hint,\n    formattedMessage,\n  },\n}];"
+      },
+      "id": "code-format-pipeline-error",
+      "name": "Format Pipeline Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'ERROR', detail: $json.detail, httpStatus: $json.httpStatus, hint: $json.hint, formattedMessage: $json.formattedMessage } }}",
+        "options": {
+          "responseCode": "={{ $json.responseCode }}"
+        }
+      },
+      "id": "respond-error",
+      "name": "Respond ERROR",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        820,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "POST /api/process",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /api/process": {
+      "main": [
+        [
+          {
+            "node": "Evaluate QA & Format Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Pipeline Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate QA & Format Alert": {
+      "main": [
+        [
+          {
+            "node": "Needs QA Alert?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs QA Alert?": {
+      "main": [
+        [
+          {
+            "node": "Slack (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond PASS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack (Optional)": {
+      "main": [
+        [
+          {
+            "node": "Respond ALERT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Pipeline Error": {
+      "main": [
+        [
+          {
+            "node": "Respond ERROR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
